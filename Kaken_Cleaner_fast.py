@@ -17,6 +17,10 @@ XML の辞書化には従来と同じ xmltodict を使い、属性・空要素�
 変換失敗は TSV に記録し、処理件数を最後に表示する。
 分野名 field と対応する field_nii に加え、field_list に全階層・全分類表を残す。
 saimoku_list は細目表の sequence ごとの最深要素であり、分科の判定は行わない。
+bunya_list（v0.3.0）は、表を細目表に限らず、(分類表, sequence) ごとの最深要素を
+saimoku_list と同じ規則で採ったもの。属性のない要素は表を推定せず、table を None
+とする（nii のない要素は nii も None）。bunya_nii・bunya_table は先頭の要素の値、
+bunya_nii_all は全要素の nii。
 Kaken_Cleaner.py 自体には依存しない。
 
 保存先 save_path は必須の引数とする（v0.1.0 までは省略すると修論の
@@ -115,10 +119,34 @@ def _as_element(item):
     return {"#text": item}
 
 
+def _deepest(group):
+    """系列（まとまり）の最深要素と、その path から求めた親・祖先・整合を返す。
+
+    depth が最大の要素を採る。同じ深さなら XML で後に現れた要素を採る。
+    depth が None の要素は 0 として扱う。chain_ok は、path を展開でき、
+    まとまりの全要素の path_ok が True で、まとまりの nii の集合が path の
+    nii の集合と一致するときに True とする。
+    """
+    deepest = max(enumerate(group), key=lambda pair: (pair[1]["depth"] or 0, pair[0]))[1]
+    chain = _path_niis(deepest["path"])
+    return deepest, {
+        "path": deepest["path"],
+        "depth": deepest["depth"],
+        "parent_nii": chain[-2] if chain is not None and len(chain) > 1 else None,
+        "ancestor_niis": chain[:-1] if chain is not None else None,
+        "chain_ok": (chain is not None
+                     and all(field["path_ok"] is True for field in group)
+                     and {field["nii"] for field in group} == set(chain)),
+    }
+
+
 def _field_codes(summary):
     """全分野と細目系列を取り出す。path の親は点検用で、分科とは限らない。"""
     fields = []
     groups = {}
+    # 全分類表の系列。(分類表, sequence) ごとにまとめる。属性のない要素は
+    # 分類表が None のまとまりになる（表を推定しない）。
+    bunya_groups = {}
     for item in map(_as_element, _xml_items(summary.get("field"))):
         nii = _norm_nii(item.get("@niiCode"))
         path = item.get("@path")
@@ -138,24 +166,31 @@ def _field_codes(summary):
         fields.append(field)
         if field["field_table"] == "saimoku":
             groups.setdefault(field["sequence"], []).append(field)
+        # dict は挿入順を保つので、キーの順は XML で最初に現れた順になる。
+        bunya_groups.setdefault((field["field_table"], field["sequence"]), []).append(field)
 
     saimoku = []
     for seq in sorted(groups, key=_sequence_key):
-        group = groups[seq]
         # 同じ深さの場合は XML の最後の要素を採用し、不整合はフラグに残す。
-        deepest = max(enumerate(group), key=lambda pair: (pair[1]["depth"] or 0, pair[0]))[1]
-        chain = _path_niis(deepest["path"])
+        deepest, chain = _deepest(groups[seq])
         saimoku.append({
             "seq": seq,
             "saimoku_nii": deepest["nii"],
             "saimoku_name": deepest["name"],
-            "path": deepest["path"],
-            "depth": deepest["depth"],
-            "parent_nii": chain[-2] if chain is not None and len(chain) > 1 else None,
-            "ancestor_niis": chain[:-1] if chain is not None else None,
-            "chain_ok": (chain is not None
-                         and all(field["path_ok"] is True for field in group)
-                         and {field["nii"] for field in group} == set(chain)),
+            **chain,
+        })
+
+    # 並び順は sequence の番号順（数値・その他・欠損の順）、同じなら最初に
+    # 現れた順（sorted は安定なので、挿入順がそのまま残る）。
+    bunya = []
+    for table, seq in sorted(bunya_groups, key=lambda key: _sequence_key(key[1])):
+        deepest, chain = _deepest(bunya_groups[(table, seq)])
+        bunya.append({
+            "table": table,
+            "seq": seq,
+            "nii": deepest["nii"],
+            "name": deepest["name"],
+            **chain,
         })
     category = summary.get("category") or {}
     return {
@@ -174,6 +209,11 @@ def _field_codes(summary):
             for item in _xml_items(summary.get("review_section"))
         ],
         "summary_lang": summary.get("@xml:lang"),
+        # v0.3.0：全分類表の系列ごとの最深要素。表は選ばずに全部出す。
+        "bunya_list": bunya,
+        "bunya_nii": bunya[0]["nii"] if bunya else None,
+        "bunya_table": bunya[0]["table"] if bunya else None,
+        "bunya_nii_all": [item["nii"] for item in bunya],
     }
 
 

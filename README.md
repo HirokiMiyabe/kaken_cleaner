@@ -40,6 +40,11 @@ with gzip.open("KAKEN_2000_2005.xml.gz", "rb") as source:
 - **既存の列（v0.1.0 の列）の名前と値は変えません。** 修論などの分析がこれに依存しているためです。列を足すときは既存の列のあとに足し、ここに書きます。
 - `all_members` のうち、英語の summary にだけいる研究者は sequence 番号の順に足します。v0.1.0 までは実行ごとに順が変わりえました（中身は同じ）。v0.1.0 と比べるときは `--unordered all_members` を付けます。
 - 分野の列（`field_nii`、`field_list`、`saimoku_list`、`saimoku_nii`、`saimoku_nii_all`、`n_saimoku`、`multi_saimoku`、`shumoku_nii`、`shumoku_path`、`review_section_list`、`summary_lang`）は、既存の列のあとにあります。nii は先頭の0を除いた文字列です（数字でない値はそのまま）。
+- 全分類表の分野の列（v0.3.0）：`bunya_list`、`bunya_nii`、`bunya_table`、`bunya_nii_all` は、分野の列のさらにあとにあります。
+  - `bunya_list`：分類表を選ばず、(`fieldTable`, `sequence`) ごとの最深要素。要素は `table`・`seq`・`nii`・`name`・`path`・`depth`・`parent_nii`・`ancestor_niis`・`chain_ok`。採り方は `saimoku_list` と同じです（`depth` が最大の要素、同じ深さなら XML で後の要素、`depth` がなければ 0 とみなす）。並びは sequence の番号順、同じなら XML で最初に現れた順です。
+  - 細目表の部分は `saimoku_list` と同じ値になります（`saimoku_nii`→`nii`、`saimoku_name`→`name`）。
+  - `fieldTable` のない要素は表を推定せず、`table` を null にします。`niiCode` もない要素（名前だけ）は `nii` も null です。`path` がないので `depth`・`parent_nii`・`ancestor_niis` は null、`chain_ok` は false です。
+  - `bunya_nii`・`bunya_table`：`bunya_list` の先頭の要素の `nii`・`table`。`bunya_nii_all`：全要素の `nii`。分野がなければ null・null・空のリストです。
 - 段の名前（細目・分科・部）は付けません。段の判定は、nii をキーに分類表と結合して分析の側で行います。理由は `Kaken_Cleaner_fast.py` の冒頭の説明にあります。
 
 ## 版
@@ -48,6 +53,7 @@ with gzip.open("KAKEN_2000_2005.xml.gz", "rb") as source:
 |---|---|
 | v0.1.0 | 修論の版を改修したもの（nii の列つき）。試験6件 |
 | v0.2.0 | `all_members` の並び順を固定し、英語側の名前を別の研究者に補う不具合を直す。日本語の summary に研究者がいない課題も落とさない。分野の要素が属性のない文字列でも課題を落とさない。保存先の既定値（修論の `config.py` への依存）を外す。`pip install -e` で入る形にする |
+| v0.3.0 | 全分類表の分野を、系列ごとの最深要素として出す列 `bunya_*` を足す。`team` を `all_members` の人数（2人以上なら1）で決める（PR #4。下の「列の定義の変更」）。そのほかの既存の列は変えない |
 
 ## フォルダ
 
@@ -55,7 +61,7 @@ with gzip.open("KAKEN_2000_2005.xml.gz", "rb") as source:
 
 ## 列の定義の変更
 
-- `team`（v0.3.0.dev0 から）：`all_members` の人数が2人以上なら1、1人なら0、研究者がいなければ None。v0.2.0 までは英語側を補った後の研究者がリストかどうかで決めていたため、英語側の sequence が重複する課題などで、1人でも1になっていた
+- `team`（v0.3.0 から）：`all_members` の人数が2人以上なら1、1人なら0、研究者がいなければ None。v0.2.0 までは英語側を補った後の研究者がリストかどうかで決めていたため、英語側の sequence が重複する課題などで、1人でも1になっていた
 
 ## 試験
 
@@ -70,11 +76,13 @@ python -m pytest
 ```powershell
 python tools/compare_versions.py v0.1.0:Kaken_Cleaner_fast.py Kaken_Cleaner_fast.py --unordered all_members --synthetic 5000
 python tools/compare_versions.py v0.1.0:Kaken_Cleaner_fast.py Kaken_Cleaner_fast.py --unordered all_members --xml 手元のKAKEN_a.xml.gz 手元のKAKEN_b.xml.gz
+python tools/compare_versions.py v0.2.0:Kaken_Cleaner_fast.py Kaken_Cleaner_fast.py --synthetic 5000
+python tools/compare_versions.py --jsonl 旧版の出力.jsonl 新版の出力.jsonl   # 作り済みの出力どうしを比べる
 ```
 
 ## 動作を確かめる範囲
 
-GitHub Actions（`.github/workflows/tests.yml`）で、Python 3.10〜3.13 と xmltodict 0.13.0・1.0.4 のすべての組み合わせについて、試験と v0.1.0 との比較を回します。xmltodict の版を変えても同じ XML から同じ出力になるかも確かめます。通った範囲を `pyproject.toml` の下限にします。
+GitHub Actions（`.github/workflows/tests.yml`）で、Python 3.10〜3.13 と xmltodict 0.13.0・1.0.4 のすべての組み合わせについて、試験と v0.1.0・v0.2.0 との比較を回します。xmltodict の版を変えても同じ XML から同じ出力になるかも確かめます。通った範囲を `pyproject.toml` の下限にします。
 
 修論の環境（2026-11-23 に `pip list` で確認）は lxml 6.0.2・xmltodict 1.0.4 です。`kaken_refined` を作った時点の版と同じかどうかは、記録がないので分かりません。
 

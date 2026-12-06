@@ -3,6 +3,7 @@
 使い方:
     python tools/compare_versions.py v0.1.0:Kaken_Cleaner_fast.py Kaken_Cleaner_fast.py --synthetic 5000
     python tools/compare_versions.py v0.1.0:Kaken_Cleaner_fast.py Kaken_Cleaner_fast.py --xml KAKEN_a.xml.gz KAKEN_b.xml.gz
+    python tools/compare_versions.py --jsonl 旧版の出力.jsonl 新版の出力.jsonl
 
 版は、ファイルの場所か「Git の版:ファイル名」（例 v0.1.0:Kaken_Cleaner_fast.py）で指定する。
 後者は git show で取り出す（リポジトリのフォルダで実行する）。
@@ -10,6 +11,8 @@
 リポジトリに入れないので、実データでの確認は --xml で手元のファイルを指定する。
 --unordered all_members を付けると、その列は並び順を問わずに比べる（0.2.0 で
 all_members の英語側の研究者を sequence 番号の順に固定したため、v0.1.0 とは順だけが違いうる）。
+--jsonl は、すでに作った2つの出力（旧版・新版の順）を、変換し直さずに同じ方法で比べる
+（実データを両方の版で作り直すと時間がかかるため）。旧版・新版の指定は要らない。
 出力は一時フォルダに書いて消す。旧版の列が新版にすべてあり、値が一致すれば mismatched cells: 0 と表示する。
 """
 import argparse, gzip, importlib.util, json, random, subprocess, tempfile
@@ -38,7 +41,7 @@ def field(nii, path, seq, table="saimoku"):
 def grant(i):
     r = rng.random
     fields = ""
-    kind = rng.choice(["none", "2", "3", "4x2", "other", "one"])
+    kind = rng.choice(["none", "2", "3", "4x2", "other", "one", "jsps2", "plain", "plain_seq", "mixed"])
     if kind == "2": fields = field("000079","000079","1") + field("003044","000079003044","1")
     elif kind == "3": fields = field("000079","000079","1")+field("000414","000079000414","1")+field("000415","000079000414000415","1")
     elif kind == "4x2":
@@ -46,6 +49,10 @@ def grant(i):
             for d in range(1,5): fields += field(f"{codes[d-1]:06}", "".join(f"{c:06}" for c in codes[:d]), seq)
     elif kind == "other": fields = field("001894","001893001894","1","tokubetsu_kenkyu")
     elif kind == "one": fields = field("001350","001350","1")
+    elif kind == "jsps2": fields = field("001893","001893","1","tokubetsu_kenkyu") + field("001894","001893001894","1","tokubetsu_kenkyu")
+    elif kind == "plain": fields = '<field>名前だけ</field>'
+    elif kind == "plain_seq": fields = '<field niiCode="000535" sequence="1">神経</field><field sequence="1">nii なし</field>'
+    elif kind == "mixed": fields = field("000079","000079","1") + field("002101","002101","2","jigentsuki_saimoku") + field("002001","002001","1","senmon_bunya")
     nja = rng.choice([1,1,2,3]); nen = rng.choice([0,1,2,3])
     ja = "".join(member(s, "ja", name=r() > .2) for s in range(1, nja+1))
     en = "".join(member(s, "en") for s in range(1, nen+1))
@@ -101,10 +108,14 @@ def compare(old, new, src, workdir, unordered=()):
         counts[label] = (c.written, c.failed)
     print(f"old written={counts['old'][0]} failed={counts['old'][1]}; "
           f"new written={counts['new'][0]} failed={counts['new'][1]}")
+    compare_jsonl(Path(workdir) / "old.jsonl", Path(workdir) / "new.jsonl", unordered)
+
+
+def compare_jsonl(old_path, new_path, unordered=()):
     # 出力は XML の順。新版は旧版が落とした課題を含みうるので、新版を進めながら合わせる。
     mism, only_new, only_old, compared = {}, 0, 0, 0
-    new_rows = _rows(Path(workdir) / "new.jsonl")
-    for a in _rows(Path(workdir) / "old.jsonl"):
+    new_rows = _rows(new_path)
+    for a in _rows(old_path):
         for b in new_rows:
             if b["awardNumber"] == a["awardNumber"]:
                 break
@@ -123,13 +134,21 @@ def compare(old, new, src, workdir, unordered=()):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("old"); ap.add_argument("new")
+    ap.add_argument("old", nargs="?"); ap.add_argument("new", nargs="?")
     g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument("--jsonl", nargs=2, metavar=("OLD", "NEW"),
+                   help="作り済みの旧版・新版の出力（.jsonl）を比べる")
     g.add_argument("--xml", nargs="+", help=".xml または .xml.gz。複数指定できる")
     g.add_argument("--synthetic", type=int)
     ap.add_argument("--unordered", nargs="*", default=[],
                     help="中身だけを比べ、並び順は問わない列（例 all_members）")
     args = ap.parse_args()
+    if args.jsonl:
+        print(f"== {args.jsonl[0]} vs {args.jsonl[1]}")
+        compare_jsonl(*map(Path, args.jsonl), set(args.unordered))
+        return
+    if not (args.old and args.new):
+        ap.error("old と new を指定する（--jsonl のときは不要）")
     old, new = load("old_cleaner", args.old), load("new_cleaner", args.new)
     with tempfile.TemporaryDirectory() as d:
         if args.synthetic:
