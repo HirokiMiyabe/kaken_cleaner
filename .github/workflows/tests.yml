@@ -32,6 +32,13 @@ jobs:
           python tools/compare_versions.py v0.1.0:Kaken_Cleaner_fast.py Kaken_Cleaner_fast.py --synthetic 3000 --unordered all_members | tee compare.log
           grep -q "mismatched cells: 0" compare.log
           grep -q "rows only in old: 0" compare.log
+      - name: Existing columns match v0.2.0 (synthetic XML)
+        # 0.2.0 で all_members の順を固定したので、--unordered は付けない
+        run: |
+          python tools/compare_versions.py v0.2.0:Kaken_Cleaner_fast.py Kaken_Cleaner_fast.py --synthetic 3000 | tee compare_v020.log
+          grep -q "mismatched cells: 0" compare_v020.log
+          grep -q "rows only in old: 0" compare_v020.log
+          grep -q "rows only in new: 0" compare_v020.log
 
   xmltodict-output:
     # xmltodict の版を変えても、同じ XML から同じ出力になるかを確かめる
